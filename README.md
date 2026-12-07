@@ -1,115 +1,171 @@
-# FPU-Analyzer Assembly Program
+<div align="center">
 
-This repository contains an assembly program written in AT&T syntax called `FPU-Analyzer`. The program analyzes a series of floating-point numbers and calculates their sum and average.
+<img src="assets/cover.png" alt="FPU Analyzer cover" width="100%" />
 
+# FPU Analyzer
 
-## Description
+**32-bit x86 assembly in AT&T syntax that sums and averages n double-precision numbers on the x87 FPU, calling the C runtime's scanf and printf directly.**
 
-The `FPU-Analyzer` program prompts the user to provide the following inputs:
+<p>
+  <img src="https://img.shields.io/badge/Assembly_%28AT%26T%29-6E4C13?style=for-the-badge&logo=gnu&logoColor=white" alt="Assembly (AT&T)" />
+</p>
 
-1. An integer `n`, representing the number of elements in the series.
-2. `n` floating-point numbers of type "double".
+<a href="https://khaledashraf.vercel.app/en/projects/fpu-analyzer"><b>Portfolio</b></a> &nbsp;•&nbsp; <a href="https://github.com/KhaledAshrafH/FPU-Analyzer/issues"><b>Report an Issue</b></a>
 
-The program then calculates the sum and average of the input numbers and displays the results as output.
+</div>
 
-The program utilizes the x87 FPU instructions for floating-point arithmetic operations and the C standard library functions `scanf` and `printf` for input and output operations.
+---
 
-## Compilation
+## 📖 About
 
-To compile the assembly program on Windows using `gcc`, you can use the following command:
+**FPU Analyzer** is a hand-written **32-bit x86 assembly** program in AT&T syntax. It reads a count *n*, then *n* double-precision numbers, and computes their **sum** and **average** on the **x87 floating-point unit**. There is no C source: `main` itself is written in assembly and calls the C library's `scanf` and `printf` directly, following the **cdecl** calling convention.
 
-```shell
-gcc -O3 -o FPU-Analyzer.exe FPU-Analyzer.s
+## ✨ Highlights
+
+- **x87 arithmetic with memory operands**: every FPU instruction (`fldl`, `faddl`, `fdivl`, `fstpl`) works directly on a 64-bit double in the `.data` section, with no data moved through general-purpose registers.
+- **Balanced FPU register stack**: each `fldl` is matched by an `fstpl`, so the eight-register x87 stack is empty again after every step and never overflows, whatever the value of *n*.
+- **Count kept as a double**: the element counter is accumulated as `1.0 + 1.0 + …`, so the average is a single `fdivl counter`, with no integer-to-float conversion.
+- **Doubles passed through the stack by hand**: a 64-bit `double` is pushed to `printf` as two 32-bit words, high word first, so it lands in memory in little-endian order (see the stack layout below).
+- **One source, two platforms**: the file builds unchanged as a 32-bit Windows executable with MinGW, and as a Linux ELF after renaming three symbols.
+
+## 🧠 How It Works
+
+```mermaid
+flowchart LR
+    A["scanf %d → n"] --> B["scanf %lf → num"]
+    B --> C["sum = sum + num<br/>fldl · faddl · fstpl"]
+    C --> D["counter = counter + 1.0<br/>n = n − 1"]
+    D --> E{"n > 0 ?"}
+    E -- yes --> B
+    E -- no --> F["average = sum / counter<br/>fldl · fdivl · fstpl"]
+    F --> G["printf sum, avg"]
 ```
-Please note that the compilation command assumes a Windows environment and uses the gcc compiler for Windows. Adjust the command accordingly for your specific platform and compiler.
 
+### x87 instructions used
 
-## Code
+| Instruction | Operand | Effect on the register stack |
+|---|---|---|
+| `fldl` | `m64` | Pushes a double from memory onto the stack, so it becomes **ST(0)** |
+| `faddl` | `m64` | ST(0) = ST(0) + the double in memory |
+| `fdivl` | `m64` | ST(0) = ST(0) / the double in memory |
+| `fstpl` | `m64` | Rounds ST(0) to a 64-bit double, stores it in memory, then pops the stack |
 
-The assembly code is written in AT&T syntax and consists of the following sections and instructions:
+The `l` suffix selects the 64-bit (double) form of each instruction. ST(0) is an 80-bit extended-precision register; every partial result is rounded back to an IEEE 754 double when `fstpl` stores it. The only general-purpose registers involved are `%esp` (argument passing) and `%eax` (the `scanf` format address).
 
-### Data Section
+### Data section
 
-The `.data` section contains the declaration of memory variables used in the program:
+| Label | Directive | Role |
+|---|---|---|
+| `numOfElementsInput` | `.asciz "%d\0"` | `scanf` format for *n* |
+| `numOfElements` | `.int 0` | *n*, decremented once per iteration |
+| `numInput` | `.asciz "%lf\0"` | `scanf` format for each number |
+| `num` | `.double 0.0` | the number just read |
+| `sum`, `average` | `.double 0.0` | results |
+| `counter` | `.double 0.0` | number of elements, as a double |
+| `one` | `.double 1.0` | constant added to `counter` |
+| `outSum`, `outAverage` | `.asciz "sum=%lf "`, `"avg=%lf"` | `printf` formats |
 
-- `numInput`: A format string for reading a double-precision floating-point number from user input.
-- `num`: A double-precision floating-point variable to store the input number.
-- `numOfElementsInput`: A format string for reading an integer representing the number of elements from user input.
-- `numOfElements`: An integer variable to store the number of elements.
-- `outSum`: A format string for printing the sum.
-- `outAverage`: A format string for printing the average.
-- `sum`: A double-precision floating-point variable to store the sum.
-- `average`: A double-precision floating-point variable to store the average.
-- `counter`: A double-precision floating-point variable to store the number of elements as a double.
-- `one`: A double-precision floating-point variable with a value of 1.0.
+### Passing a double to `printf` (cdecl)
 
-### Text Section
+```asm
+pushl sum+4        # high 32 bits
+pushl sum          # low 32 bits
+pushl $outSum      # format string
+call  _printf
+```
 
-The `.text` section contains the program's instructions:
+Arguments are pushed right to left, and the caller removes them afterwards (`add $24, %esp` for both calls). At the moment of the call, the stack holds:
 
-#### _main function
+| Address | Value | For `sum = 12.0` (traced in GDB) |
+|---|---|---|
+| `0(%esp)` | address of `outSum` | `0x0804c029` |
+| `4(%esp)` | low 32 bits of `sum` | `0x00000000` |
+| `8(%esp)` | high 32 bits of `sum` | `0x40280000` |
 
-The entry point of the program.
+Together the two words form `0x4028000000000000`, the IEEE 754 encoding of 12.0.
 
-- Prompt the user to input the number of elements:
+## 🔬 FPU Trace
 
-  - Push the address of `numOfElements` onto the stack.
-  - Push the address of `numOfElementsInput` onto the stack.
-  - Call the `scanf` function to read an integer from user input.
-  - Adjust the stack pointer to remove the arguments.
+ST(0) read with GDB after every `faddl num` and after `fdivl counter` (Linux build, input `4`, `1.5 2.5 3 5`):
 
-- Loop to get the input numbers and calculate the sum:
+```text
+after faddl num : ST0 = 1.5
+after faddl num : ST0 = 4
+after faddl num : ST0 = 7
+after faddl num : ST0 = 12
+after fdivl counter : ST0 = 3
+sum=12.000000 avg=3.000000
+```
 
-  - Load the format string `numInput` into the `%eax` register.
-  - Store the address of `num` at an offset from the stack pointer.
-  - Store the format string address at the top of the stack.
-  - Call the `scanf` function to read a double number from user input.
-  - Load the current value of `sum` into the floating-point unit (FPU) register.
-  - Add the input number (`num`) to the sum using FPU instructions.
-  - Store the updated sum back into memory.
-  - Load the current value of `counter` into the FPU register.
-  - Add one to the counter using FPU instructions.
-  - Store the updated counter back into memory.
-  - Decrement the `numOfElements` by 1.
-  - Compare the value of `numOfElements` with 0.
-  - If the result is greater than 0, jump back to the `loop1` label to repeat the loop.
+## 💬 Example Runs
 
-- Calculate the average:
+The program prints no prompts: it reads *n*, then *n* numbers separated by spaces or newlines.
 
-  - Load the value of `sum` into the FPU register.
-  - Divide sum by counter using FPU instructions.
-  - Store the result (`average`) back into memory.
+| Input | Output |
+|---|---|
+| `4` / `1.5 2.5 3 5` | `sum=12.000000 avg=3.000000` |
+| `3` / `-1.25 4.75 1e-3` | `sum=3.501000 avg=1.167000` |
+| `6` / `2.5 3.5 4 10 -6 0.25` | `sum=14.250000 avg=2.375000` |
+| `1` / `42` | `sum=42.000000 avg=42.000000` |
 
-- Print the sum and average:
+## 🛠️ Tech Stack
 
-  - Push the address of `sum` onto the stack.
-  - Push the address of `sum+4` (high-order 32 bits) onto the stack.
-  - Push the address of `outSum` (format string) onto the stack.
-  - Call the `printf` function to print the sum.
-  - Push the address of `average` onto the stack.
-  - Push the address of `average+4` (high-order 32 bits) onto the stack.
-  - Push the address of outAverage (format string) onto the stack.
-  - Call the printf function to print the average.
+| Area | Technologies |
+|---|---|
+| **Language** | x86 (IA-32) assembly, AT&T syntax (GNU as) |
+| **Floating point** | x87 FPU: fldl, faddl, fdivl, fstpl, IEEE 754 double precision |
+| **Runtime** | C library scanf / printf (msvcrt on Windows, glibc on Linux) |
+| **Toolchain** | GCC: 32-bit MinGW on Windows, gcc -m32 on Linux |
+| **Concepts** | cdecl calling convention, x87 register stack, Stack frame layout |
 
+## 📁 Project Structure
 
-## Usage
+```text
+FPU-Analyzer
+├── FPU-Analyzer.s      # the program: .data variables + main (Windows symbol names _main, _scanf, _printf)
+├── FPU-Analyzer.exe    # 32-bit Windows build (MinGW GCC 6.3.0)
+└── LICENSE.md
+```
 
-After successfully compiling the program, you can run the `FPU-Analyzer.exe` executable on Windows or execute the resulting binary on your platform. The program will prompt you for inputs, and after providing the required information, it will display the calculated sum and average of the input numbers.
+## 🚀 Getting Started
 
-Please note that this program is intended for educational purposes and serves as an example of assembly programming using AT&T syntax.
+> [!NOTE]
+> Inside the loop, the `scanf` arguments are written to `(%esp)` and `4(%esp)` without reserving stack space. This overwrites `main`'s return address, so `ret` jumps into the `.data` section instead of back to the C runtime; on Linux that is a segmentation fault, and the buffered output is lost with it. Add these two lines before building (the runs above were made with them):
+>
+> ```asm
+>    add $8, %esp
+>    subl $8, %esp      # new: room for the scanf arguments in the loop
+> loop1:
+>    ...
+>    ja loop1
+>    addl $8, %esp      # new: release it after the loop
+> ```
 
-## Requirements
+**Windows** (32-bit MinGW toolchain, for example MinGW GCC or MSYS2's `mingw32` environment):
 
-To compile and run the FPU-Analyzer assembly program, you'll need the following:
+```bash
+git clone https://github.com/KhaledAshrafH/FPU-Analyzer.git
+cd FPU-Analyzer
+gcc -o FPU-Analyzer.exe FPU-Analyzer.s
+FPU-Analyzer.exe
+```
 
-- A compatible assembler and linker (such as `gcc`) for your platform.
-- An environment that supports x87 FPU instructions.
-- Basic knowledge of assembly language programming concepts.
+**Linux** (needs `gcc-multilib`). 32-bit Linux C symbols have no leading underscore, so rename them first:
 
-## Contributing
+```bash
+sed 's/_main/main/g; s/call _/call /g' FPU-Analyzer.s > fpu_linux.s
+gcc -m32 -no-pie fpu_linux.s -o fpu
+printf '4\n1.5 2.5 3 5\n' | ./fpu
+```
 
-Contributions to the FPU-Analyzer assembly program are welcome! If you find any issues or have suggestions for improvements, please feel free to open an issue or submit a pull request.
+## 📄 License
 
-## License
+Distributed under the **MIT License**. See [`LICENSE.md`](LICENSE.md) for details.
 
-The FPU-Analyzer assembly program is licensed under the MIT License. You are free to use, modify, and distribute the code for personal. See the [LICENSE] file for more details.
+---
+
+<div align="center">
+  <sub>Built by <a href="https://github.com/KhaledAshrafH">Khaled Ashraf</a> &nbsp;·&nbsp; <a href="https://khaledashraf.vercel.app/en">Portfolio</a> &nbsp;·&nbsp; <a href="https://linkedin.com/in/5aleda4rf">LinkedIn</a></sub>
+  <br />
+  <sub>If you find this project useful, consider giving it a ⭐</sub>
+</div>
