@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/cover.png" alt="FPU Analyzer cover" width="100%" />
+<img src="FPU-Analyzer-cover-rounded.png" alt="FPU Analyzer cover" width="100%" />
 
 # FPU Analyzer
 
